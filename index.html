@@ -428,6 +428,7 @@
 
   <!-- LEADERBOARD PAGE -->
   <div class="page" id="page-lb">
+    <div class="toolbar" style="margin-bottom:20px;"><div class="search-wrap"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input type="text" id="lb-search" class="search" placeholder="Search player nameu2026" /></div></div>
     <div class="lb-columns">
       <div class="lb-col">
         <div class="lb-header">
@@ -594,26 +595,40 @@ function silentTick() {
 }
 
 // ── LEADERBOARD ───────────────────────────────────────────────
+let lbData7 = [], lbData30 = [];
+
 async function loadLeaderboard() {
   try {
     const r = await fetch(WORKER + "leaderboard");
     const d = await r.json();
-    renderLb("lb7-list", "lb7-count", d.top7 || []);
-    renderLb("lb30-list", "lb30-count", d.top30 || []);
+    lbData7  = d.top7  || [];
+    lbData30 = d.top30 || [];
+    renderBothLb();
     stamp("lb-updated", Date.now());
   } catch(e) {
-    document.getElementById("lb-updated").textContent = "⚠ fetch failed";
+    document.getElementById("lb-updated").textContent = "\u26a0 fetch failed";
   }
 }
 
-function renderLb(listId, countId, entries) {
+function renderBothLb() {
+  const q = (document.getElementById("lb-search")?.value || "").toLowerCase();
+  const f7  = q ? lbData7.filter(e => e.name.toLowerCase().includes(q))  : lbData7;
+  const f30 = q ? lbData30.filter(e => e.name.toLowerCase().includes(q)) : lbData30;
+  renderLb("lb7-list",  "lb7-count",  f7,  lbData7.length);
+  renderLb("lb30-list", "lb30-count", f30, lbData30.length);
+}
+
+function renderLb(listId, countId, entries, total) {
   const container = document.getElementById(listId);
   const countEl   = document.getElementById(countId);
   container.innerHTML = "";
-  countEl.textContent = entries.length ? `${entries.length} players` : "";
+  const shown = entries.length;
+  countEl.textContent = total ? (shown < total ? `${shown} / ${total} players` : `${total} players`) : "";
 
   if (!entries.length) {
-    container.innerHTML = '<div class="lb-empty">No data yet — check back after players have been online</div>';
+    container.innerHTML = total === 0
+      ? '<div class="lb-empty">No data yet — check back after players have been online</div>'
+      : '<div class="lb-empty">No players match your search</div>';
     return;
   }
 
@@ -659,6 +674,7 @@ document.querySelectorAll(".sbt").forEach(b => {
 });
 
 document.getElementById("search").addEventListener("input", renderLive);
+document.getElementById("lb-search")?.addEventListener("input", renderBothLb);
 
 // ── INIT ──────────────────────────────────────────────────────
 loadLive();
@@ -666,7 +682,7 @@ setInterval(loadLive, 15000);
 setInterval(tickLive, 1000);
 // Refresh leaderboard every 2 min if visible
 setInterval(() => {
-  if (lbLoaded) loadLeaderboard();
+  if (lbLoaded) loadLeaderboard(); // re-fetch fresh data, search re-applied in renderBothLb
 }, 120000);
 </script>
 </body>
