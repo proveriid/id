@@ -377,6 +377,60 @@
     font-size: 10px; color: rgba(255,255,255,0.1);
     letter-spacing: 0.12em; text-transform: uppercase; text-align: right;
   }
+
+  /* ── HISTORY ── */
+  .hist-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+  }
+  @media (max-width: 560px) { .hist-grid { grid-template-columns: 1fr; } }
+
+  .hist-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px;
+    opacity: 0; animation: up 0.28s forwards;
+    transition: background 0.15s, border-color 0.15s;
+    position: relative; overflow: hidden;
+  }
+  .hist-row:hover { background: var(--surface2); border-color: rgba(255,255,255,0.11); }
+  .hist-row::before {
+    content: ''; position: absolute; left: 0; top: 20%; bottom: 20%;
+    width: 2px; background: var(--red); border-radius: 2px;
+    opacity: 0; transition: opacity 0.2s;
+  }
+  .hist-row:hover::before { opacity: 1; }
+
+  .hist-row.online { border-color: rgba(0,255,136,0.2); background: rgba(0,255,136,0.03); }
+  .hist-row.online::before { background: #00ff88; }
+
+  .hist-name {
+    font-size: 13px; font-weight: 600; color: #d8d8d8;
+    flex: 1; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .hist-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  .online-badge {
+    font-family: var(--mono); font-size: 9px; font-weight: 700;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    color: #00ff88; background: rgba(0,255,136,0.08);
+    border: 1px solid rgba(0,255,136,0.2);
+    border-radius: 4px; padding: 2px 7px;
+  }
+
+  .hist-time {
+    font-family: var(--mono); font-size: 11px;
+    color: var(--muted); text-align: right;
+    white-space: nowrap;
+  }
+  .hist-time span {
+    display: block; font-size: 10px;
+    color: rgba(255,255,255,0.15);
+  }
 </style>
 </head>
 <body>
@@ -395,6 +449,7 @@
 <div class="tabs">
   <div class="tab on" data-page="live">Live Players</div>
   <div class="tab" data-page="lb">Leaderboard</div>
+  <div class="tab" data-page="history">Last Seen</div>
 </div>
 
 <div class="wrap">
@@ -424,6 +479,20 @@
 
     <div class="live-grid" id="live-grid"></div>
     <div class="updated" id="updated">—</div>
+  </div>
+
+  <!-- HISTORY PAGE -->
+  <div class="page" id="page-history">
+    <div class="toolbar" style="margin-bottom:20px;">
+      <div class="search-wrap">
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+        </svg>
+        <input type="text" id="hist-search" class="search" placeholder="Search player name…" />
+      </div>
+    </div>
+    <div id="hist-list"></div>
+    <div class="updated" id="hist-updated">—</div>
   </div>
 
   <!-- LEADERBOARD PAGE -->
@@ -648,21 +717,6 @@ function renderLb(listId, countId, entries, total) {
   });
 }
 
-// ── TABS ──────────────────────────────────────────────────────
-document.querySelectorAll(".tab").forEach(t => {
-  t.addEventListener("click", function() {
-    document.querySelectorAll(".tab").forEach(x => x.classList.remove("on"));
-    document.querySelectorAll(".page").forEach(x => x.classList.remove("on"));
-    this.classList.add("on");
-    document.getElementById("page-" + this.dataset.page).classList.add("on");
-
-    if (this.dataset.page === "lb" && !lbLoaded) {
-      lbLoaded = true;
-      loadLeaderboard();
-    }
-  });
-});
-
 // ── CONTROLS ──────────────────────────────────────────────────
 document.querySelectorAll(".sbt").forEach(b => {
   b.addEventListener("click", function() {
@@ -675,15 +729,105 @@ document.querySelectorAll(".sbt").forEach(b => {
 
 document.getElementById("search").addEventListener("input", renderLive);
 document.getElementById("lb-search")?.addEventListener("input", renderBothLb);
+document.getElementById("hist-search")?.addEventListener("input", renderHistory);
+
+// ── HISTORY ───────────────────────────────────────────────────
+let histData = [];
+
+async function loadHistory() {
+  try {
+    const r = await fetch(WORKER + "history");
+    const d = await r.json();
+    histData = d.players || [];
+    renderHistory();
+    stamp("hist-updated", Date.now());
+  } catch(e) {
+    document.getElementById("hist-updated").textContent = "⚠ fetch failed";
+  }
+}
+
+function timeAgo(ts) {
+  if (!ts) return "Never";
+  const diff = Date.now() - ts;
+  const m = Math.floor(diff / 60000);
+  const h = Math.floor(m / 60);
+  const d = Math.floor(h / 24);
+  if (d > 0)  return `${d}d ago`;
+  if (h > 0)  return `${h}h ${m % 60}m ago`;
+  if (m > 0)  return `${m}m ago`;
+  return "Just now";
+}
+
+function fmtFull(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  return d.toLocaleDateString("en-GB") + " " + d.toTimeString().slice(0,5);
+}
+
+function renderHistory() {
+  const q = (document.getElementById("hist-search")?.value || "").toLowerCase();
+  const list = q ? histData.filter(p => p.name.toLowerCase().includes(q)) : histData;
+
+  const container = document.getElementById("hist-list");
+  container.innerHTML = "";
+
+  if (!list.length) {
+    container.innerHTML = '<div class="lb-empty">' + (histData.length ? "No players match your search" : "No data yet") + "</div>";
+    return;
+  }
+
+  const grid = document.createElement("div");
+  grid.className = "hist-grid";
+
+  const half = Math.ceil(list.length / 2);
+  const c1 = document.createElement("div");
+  c1.style.cssText = "display:flex;flex-direction:column;gap:5px;min-width:0;";
+  const c2 = document.createElement("div");
+  c2.style.cssText = "display:flex;flex-direction:column;gap:5px;min-width:0;";
+
+  list.slice(0, half).forEach((p, i) => c1.appendChild(makeHistRow(p, i)));
+  list.slice(half).forEach((p, i) => c2.appendChild(makeHistRow(p, i + half)));
+
+  grid.appendChild(c1);
+  grid.appendChild(c2);
+  container.appendChild(grid);
+}
+
+function makeHistRow(p, i) {
+  const row = document.createElement("div");
+  row.className = "hist-row" + (p.online ? " online" : "");
+  row.style.animationDelay = (i * 0.012) + "s";
+  row.innerHTML = `
+    <div class="hist-name">${esc(p.name)}</div>
+    <div class="hist-right">
+      ${p.online ? '<span class="online-badge">Online</span>' : ''}
+      <div class="hist-time">
+        ${p.online ? "In session" : timeAgo(p.lastSeen)}
+        <span>${p.online ? "" : fmtFull(p.lastSeen)}</span>
+      </div>
+    </div>
+  `;
+  return row;
+}
+
+// ── TABS ─ update to load history on first visit
+document.querySelectorAll(".tab").forEach(t => {
+  t.addEventListener("click", function() {
+    document.querySelectorAll(".tab").forEach(x => x.classList.remove("on"));
+    document.querySelectorAll(".page").forEach(x => x.classList.remove("on"));
+    this.classList.add("on");
+    document.getElementById("page-" + this.dataset.page).classList.add("on");
+  });
+});
 
 // ── INIT ──────────────────────────────────────────────────────
 loadLive();
+loadLeaderboard();
+loadHistory();
 setInterval(loadLive, 15000);
+setInterval(loadLeaderboard, 15000);
+setInterval(loadHistory, 60000);
 setInterval(tickLive, 1000);
-// Refresh leaderboard every 2 min if visible
-setInterval(() => {
-  if (lbLoaded) loadLeaderboard(); // re-fetch fresh data, search re-applied in renderBothLb
-}, 120000);
 </script>
 </body>
 </html>
